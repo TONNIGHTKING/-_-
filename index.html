@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Финансовый трекер</title>
+  <script>
+    try {
+      var raw = localStorage.getItem("fin_tracker_state_v2");
+      if (raw) {
+        var s = JSON.parse(raw);
+        if (s && s.theme === "light") document.documentElement.dataset.theme = "light";
+      }
+    } catch (e) {}
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/theme.css" />
+  <link rel="stylesheet" href="css/app.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js" defer></script>
+  <script type="module" src="js/main.js"></script>
+</head>
+<body>
+  <div id="toast-host" aria-live="polite"></div>
+
+  <div id="modal-overlay" class="modal-overlay" hidden aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <h3 id="modal-title"></h3>
+      <p id="modal-message"></p>
+      <div class="modal__actions">
+        <button type="button" id="modal-cancel" class="btn btn--ghost">Отмена</button>
+        <button type="button" id="modal-confirm" class="btn btn--danger-solid">Удалить</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="modal-edit-overlay" class="modal-overlay" hidden aria-hidden="true">
+    <div class="modal modal--wide" role="dialog" aria-modal="true">
+      <h3>Изменить операцию</h3>
+      <form id="form-edit-tx" class="form">
+        <input type="hidden" id="edit-tx-id" />
+        <div class="form__row">
+          <label class="form__label">Тип</label>
+          <div class="segmented">
+            <label class="segmented__item">
+              <input type="radio" name="edit-tx-type" value="income" />
+              <span>Доход</span>
+            </label>
+            <label class="segmented__item">
+              <input type="radio" name="edit-tx-type" value="expense" />
+              <span>Расход</span>
+            </label>
+          </div>
+        </div>
+        <div class="form__row">
+          <label class="form__label" for="edit-tx-amount">Сумма, ₽</label>
+          <input id="edit-tx-amount" type="number" min="0.01" step="0.01" required />
+        </div>
+        <div class="form__row">
+          <label class="form__label" for="edit-tx-category">Категория</label>
+          <select id="edit-tx-category"></select>
+        </div>
+        <div class="form__row">
+          <label class="form__label" for="edit-tx-note">Комментарий</label>
+          <input id="edit-tx-note" type="text" maxlength="120" />
+        </div>
+        <div class="form__row">
+          <label class="form__label" for="edit-tx-date">Дата</label>
+          <input id="edit-tx-date" type="date" required />
+        </div>
+        <div class="modal__actions" style="margin-top: 0.5rem">
+          <button type="button" id="edit-tx-cancel" class="btn btn--ghost">Отмена</button>
+          <button type="submit" class="btn btn--primary" style="width: auto">Сохранить</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="app">
+    <header class="header">
+      <div class="header__row">
+        <div class="header__brand">
+          <span class="header__logo" aria-hidden="true">◈</span>
+          <div>
+            <h1 class="header__title">Личный финансовый трекер</h1>
+            <p class="header__subtitle">Доходы, расходы, цели, повторения и аналитика</p>
+          </div>
+        </div>
+        <div class="toolbar">
+          <div>
+            <span class="toolbar__label">Период</span>
+            <select id="period-select-header" class="input-inline period-select js-period-select" aria-label="Период отображения"></select>
+          </div>
+          <button type="button" id="theme-toggle" class="theme-toggle" title="Тема оформления">🌙 Тёмная</button>
+        </div>
+      </div>
+    </header>
+
+    <p class="tip-card">
+      <span class="tip-card__label">Совет дня:</span>
+      <span id="daily-tip"></span>
+    </p>
+
+    <nav class="tabs" role="tablist" aria-label="Разделы">
+      <button type="button" class="tabs__btn is-active" role="tab" aria-selected="true" data-panel="panel-overview">Обзор</button>
+      <button type="button" class="tabs__btn" role="tab" aria-selected="false" data-panel="panel-history">История</button>
+      <button type="button" class="tabs__btn" role="tab" aria-selected="false" data-panel="panel-goals">Цели</button>
+      <button type="button" class="tabs__btn" role="tab" aria-selected="false" data-panel="panel-recurring">Повторения</button>
+      <button type="button" class="tabs__btn" role="tab" aria-selected="false" data-panel="panel-calculator">Вклад</button>
+    </nav>
+
+    <main>
+      <section id="panel-overview" class="panel is-visible" role="tabpanel">
+        <p class="period-caption" id="period-caption"></p>
+
+        <div class="stats">
+          <article class="stat-card stat-card--balance">
+            <span class="stat-card__label" id="stat-balance-label">Баланс</span>
+            <strong class="stat-card__value" id="stat-balance">0 ₽</strong>
+          </article>
+          <article class="stat-card stat-card--income">
+            <span class="stat-card__label" id="stat-income-label">Доходы</span>
+            <strong class="stat-card__value" id="stat-income">0 ₽</strong>
+          </article>
+          <article class="stat-card stat-card--expense">
+            <span class="stat-card__label" id="stat-expense-label">Расходы</span>
+            <strong class="stat-card__value" id="stat-expense">0 ₽</strong>
+          </article>
+        </div>
+
+        <div class="grid-dashboard grid-dashboard--3">
+          <div class="card" id="budget-card">
+            <h2 class="card__title">Бюджет на месяц</h2>
+            <p class="card__hint" id="budget-card-hint">Укажите лимит расходов для выбранного месяца.</p>
+            <div class="form__row">
+              <label class="form__label" for="budget-input">Лимит, ₽</label>
+              <input id="budget-input" type="number" min="0" step="100" placeholder="Например, 30000" />
+            </div>
+            <div id="budget-body">
+              <div class="budget-rows">
+                <span>Потрачено: <strong id="budget-spent">0 ₽</strong></span>
+                <span>Осталось: <strong id="budget-left">0 ₽</strong></span>
+              </div>
+              <div class="progress-bar" aria-hidden="true">
+                <div id="budget-progress-fill" class="progress-bar__fill progress-bar__fill--ok" style="width: 0%"></div>
+              </div>
+              <p class="budget-hint" id="budget-status-text"></p>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2 class="card__title">Подушка безопасности</h2>
+            <p class="card__hint" id="emergency-hint"></p>
+            <ul class="analytics-list">
+              <li><span>Средний расход / мес.</span><strong id="emergency-avg">0 ₽</strong></li>
+              <li><span>Минимум (3 мес.)</span><strong id="emergency-min">0 ₽</strong></li>
+              <li><span>Комфорт (6 мес.)</span><strong id="emergency-comfort">0 ₽</strong></li>
+            </ul>
+          </div>
+
+          <div class="card">
+            <h2 class="card__title">Аналитика</h2>
+            <p class="card__hint" id="analytics-hint"></p>
+            <ul class="analytics-list">
+              <li><span>Средний дневной расход</span><strong id="an-avg-day">—</strong></li>
+              <li><span>Самый дорогой день</span><strong id="an-max-day">—</strong></li>
+              <li><span>Самая дорогая категория</span><strong id="an-top-cat">—</strong></li>
+              <li><span>Операций</span><strong id="an-count">—</strong></li>
+              <li><span>Остаток (доход − расход)</span><strong id="an-net">—</strong></li>
+              <li><span>Расходы от доходов</span><strong id="an-ratio">—</strong></li>
+            </ul>
+            <p class="budget-hint" id="analytics-summary"></p>
+          </div>
+        </div>
+
+        <div class="card card--full" style="margin-bottom: 1.25rem">
+          <h2 class="card__title">Лимиты по категориям</h2>
+          <p class="card__hint">Для выбранного месяца. Превышение подсвечивается.</p>
+          <div class="table-wrap limits-table">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>Категория</th>
+                  <th>Лимит</th>
+                  <th>Потрачено</th>
+                  <th>Статус</th>
+                </tr>
+              </thead>
+              <tbody id="limits-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="grid-two">
+          <div class="card">
+            <h2 class="card__title">Новая операция</h2>
+            <form id="form-transaction" class="form">
+              <div class="form__row">
+                <label class="form__label">Тип</label>
+                <div class="segmented">
+                  <label class="segmented__item">
+                    <input type="radio" name="tx-type" value="income" checked />
+                    <span>Доход</span>
+                  </label>
+                  <label class="segmented__item">
+                    <input type="radio" name="tx-type" value="expense" />
+                    <span>Расход</span>
+                  </label>
+                </div>
+              </div>
+              <div class="form__row">
+                <label class="form__label" for="tx-amount">Сумма, ₽</label>
+                <input id="tx-amount" name="amount" type="number" min="0.01" step="0.01" required placeholder="0.00" />
+              </div>
+              <div class="form__row">
+                <label class="form__label" for="tx-category">Категория</label>
+                <select id="tx-category" name="category"></select>
+              </div>
+              <div class="form__row">
+                <label class="form__label" for="tx-note">Комментарий</label>
+                <input id="tx-note" name="note" type="text" maxlength="120" placeholder="Необязательно" />
+              </div>
+              <div class="form__row">
+                <label class="form__label" for="tx-date">Дата</label>
+                <input id="tx-date" name="date" type="date" required />
+              </div>
+              <button type="submit" class="btn btn--primary">Добавить</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <h2 class="card__title">Графики</h2>
+            <p class="card__hint">Данные для выбранного периода.</p>
+            <div class="charts">
+              <div class="chart-wrap">
+                <h3 class="chart-wrap__title">Расходы по категориям</h3>
+                <canvas id="chart-expenses" height="220"></canvas>
+              </div>
+              <div class="chart-wrap">
+                <h3 class="chart-wrap__title">Баланс во времени</h3>
+                <canvas id="chart-balance" height="220"></canvas>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="panel-history" class="panel" role="tabpanel" hidden>
+        <div class="card card--full">
+          <div class="history-toolbar">
+            <h2 class="card__title" style="margin: 0">История операций</h2>
+            <div class="history-filters">
+              <div>
+                <label class="sr-only" for="period-select-history">Период</label>
+                <select id="period-select-history" class="input-inline js-period-select" aria-label="Период"></select>
+              </div>
+              <label class="sr-only" for="history-filter-type">Тип</label>
+              <select id="history-filter-type" class="input-inline">
+                <option value="all">Все</option>
+                <option value="income">Только доходы</option>
+                <option value="expense">Только расходы</option>
+              </select>
+              <label class="sr-only" for="history-search">Поиск</label>
+              <input id="history-search" class="input-inline history-search" type="search" placeholder="Найти операцию…" autocomplete="off" />
+              <div class="btn-row">
+                <button type="button" class="btn btn--ghost btn--sm" id="btn-export-csv">CSV</button>
+                <button type="button" class="btn btn--ghost btn--sm" id="btn-export-json">JSON</button>
+                <button type="button" class="btn btn--ghost btn--sm" id="btn-import-json">Импорт JSON</button>
+              </div>
+              <input type="file" id="import-file" accept="application/json,.json" hidden />
+              <button type="button" class="btn btn--ghost btn--sm" id="btn-clear-all">Очистить всё</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>Дата</th>
+                  <th>Тип</th>
+                  <th>Категория</th>
+                  <th>Сумма</th>
+                  <th>Комментарий</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="history-body"></tbody>
+            </table>
+          </div>
+          <p class="empty-msg" id="history-empty">Операций не найдено.</p>
+        </div>
+      </section>
+
+      <section id="panel-goals" class="panel" role="tabpanel" hidden>
+        <div class="card card--full">
+          <h2 class="card__title">Цели накоплений</h2>
+          <p class="card__hint">Несколько целей с прогрессом. Суммы можно править вручную.</p>
+          <form id="form-new-goal" class="form" style="display: flex; flex-wrap: wrap; gap: 0.65rem; align-items: flex-end; margin-bottom: 1rem">
+            <div class="form__row" style="flex: 1; min-width: 160px; margin: 0">
+              <label class="form__label" for="goal-name">Название</label>
+              <input id="goal-name" type="text" placeholder="Например, Отпуск" required maxlength="80" />
+            </div>
+            <div class="form__row" style="width: 130px; margin: 0">
+              <label class="form__label" for="goal-target">Цель, ₽</label>
+              <input id="goal-target" type="number" min="1" step="100" required />
+            </div>
+            <div class="form__row" style="width: 130px; margin: 0">
+              <label class="form__label" for="goal-current">Уже есть, ₽</label>
+              <input id="goal-current" type="number" min="0" step="100" value="0" />
+            </div>
+            <button type="submit" class="btn btn--primary" style="width: auto">Добавить цель</button>
+          </form>
+          <div id="goals-list"></div>
+        </div>
+      </section>
+
+      <section id="panel-recurring" class="panel" role="tabpanel" hidden>
+        <div class="card card--full">
+          <h2 class="card__title">Повторяющиеся операции</h2>
+          <p class="card__hint">
+            Шаблоны регулярных платежей. Кнопка ниже создаёт операции за выбранный в шапке месяц (дубликаты за тот же месяц не добавляются).
+          </p>
+          <div class="btn-row" style="margin-bottom: 1rem">
+            <button type="button" class="btn btn--ghost" id="btn-apply-recurring">Добавить повторы за выбранный месяц</button>
+          </div>
+          <form id="form-recurring" class="form grid-two" style="margin-bottom: 1.5rem">
+            <div>
+              <div class="form__row">
+                <label class="form__label" for="rec-title">Название</label>
+                <input id="rec-title" type="text" placeholder="Зарплата, аренда…" maxlength="80" required />
+              </div>
+              <div class="form__row">
+                <label class="form__label">Тип</label>
+                <div class="segmented">
+                  <label class="segmented__item">
+                    <input type="radio" name="rec-type" value="income" checked />
+                    <span>Доход</span>
+                  </label>
+                  <label class="segmented__item">
+                    <input type="radio" name="rec-type" value="expense" />
+                    <span>Расход</span>
+                  </label>
+                </div>
+              </div>
+              <div class="form__row">
+                <label class="form__label" for="rec-amount">Сумма, ₽</label>
+                <input id="rec-amount" type="number" min="0.01" step="0.01" required />
+              </div>
+            </div>
+            <div>
+              <div class="form__row">
+                <label class="form__label" for="rec-category">Категория</label>
+                <select id="rec-category"></select>
+              </div>
+              <div class="form__row">
+                <label class="form__label" for="rec-day">День месяца</label>
+                <input id="rec-day" type="number" min="1" max="28" value="1" required />
+              </div>
+              <div class="form__row">
+                <label class="form__label" for="rec-note">Комментарий</label>
+                <input id="rec-note" type="text" maxlength="120" placeholder="Необязательно" />
+              </div>
+              <button type="submit" class="btn btn--primary">Добавить шаблон</button>
+            </div>
+          </form>
+          <div id="recurring-list"></div>
+        </div>
+      </section>
+
+      <section id="panel-calculator" class="panel" role="tabpanel" hidden>
+        <div class="grid-two">
+          <div class="card">
+            <h2 class="card__title">Калькулятор вклада</h2>
+            <p class="card__hint">Ежемесячная капитализация; пополнение в конце месяца после процентов.</p>
+            <form id="form-deposit" class="form">
+              <div class="form__row">
+                <label class="form__label" for="dep-start">Начальная сумма, ₽</label>
+                <input id="dep-start" type="number" min="0" step="0.01" value="100000" required />
+              </div>
+              <div class="form__row">
+                <label class="form__label" for="dep-rate">Ставка, % годовых</label>
+                <input id="dep-rate" type="number" min="0" max="100" step="0.01" value="16" required />
+              </div>
+              <div class="form__row">
+                <label class="form__label" for="dep-months">Срок, месяцев</label>
+                <input id="dep-months" type="number" min="1" max="600" step="1" value="12" required />
+              </div>
+              <div class="form__row">
+                <label class="form__label" for="dep-monthly">Пополнение раз в месяц, ₽</label>
+                <input id="dep-monthly" type="number" min="0" step="0.01" value="5000" />
+              </div>
+              <button type="submit" class="btn btn--primary">Рассчитать</button>
+            </form>
+          </div>
+          <div class="card">
+            <h2 class="card__title">Результат</h2>
+            <div class="deposit-result">
+              <div class="deposit-result__main">
+                <span class="deposit-result__label">Итого на конец срока</span>
+                <strong class="deposit-result__value" id="dep-result-total">—</strong>
+              </div>
+              <ul class="deposit-result__list">
+                <li>Внесено всего: <span id="dep-result-contributed">—</span></li>
+                <li>Начислено процентами: <span id="dep-result-interest">—</span></li>
+              </ul>
+              <p class="deposit-result__note" id="dep-result-note"></p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <p>Данные хранятся в браузере (localStorage). Экспорт JSON сохраняет цели, бюджеты и шаблоны.</p>
+    </footer>
+  </div>
+</body>
+</html>
